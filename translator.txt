@@ -1,0 +1,30 @@
+what?
+embedded system
+PDM MEM microphone
+i2s
+i2c
+firmware
+dfu firmware switching to plug and play usb audio (uac 2.0)
+beamforming
+der-reverberation
+xmos chip
+esp32s3
+onboard DAC
+AUX
+
+how?
+AGC(automatic gain control)
+noise suppression
+
+
+360deg 4-mic array (5m pickup),
+i2s firmware pre-installed. esp32s3 read clean 16khz audio from XVF3800 over i2s and queries metadata over 12c. 
+
+stream audio over wifi to a lightweight relay.
+multimodal realtime api or fast stt +llm+tts pipeline
+
+etc
+bottom-firing mic orientation -> build elevated open stand 
+speaker direction tracking
+split output mode(full text, summarized audio)
+
