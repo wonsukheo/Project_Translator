@@ -2,9 +2,11 @@
 #include <Wire.h>
 #include <WiFi.h>
 #include <WiFiMulti.h>
+#include <WiFiUdp.h>
 #include <ESPmDNS.h>
 #include <driver/i2s_std.h>
 #include <freertos/stream_buffer.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if __has_include("credentials.h")
@@ -14,12 +16,16 @@
 #endif
 #include "pins.h"
 
-constexpr bool SEND_MONO_R       = true;  // true: Channel R only (~32 KB/s), false: L+R (~64 KB/s)
-constexpr uint8_t PKT_AUDIO      = 0x01;  // stereo 16-bit PCM (L, R)
-constexpr uint8_t PKT_DOA        = 0x02;
-constexpr uint8_t PKT_AUDIO_MONO = 0x03;  // mono 16-bit PCM (R)
-constexpr size_t STREAM_BUF_BYTES = 64 * 1024; // ~2s mono or ~1s stereo
-constexpr uint32_t DOA_POLL_MS   = 200;
+constexpr bool SEND_MONO_R          = true;  // true: Channel R only (~32 KB/s), false: L+R (~64 KB/s)
+constexpr uint8_t PKT_AUDIO         = 0x01;  // stereo 16-bit PCM (L, R)
+constexpr uint8_t PKT_DOA           = 0x02;
+constexpr uint8_t PKT_AUDIO_MONO    = 0x03;  // mono 16-bit PCM (R)
+constexpr size_t STREAM_BUF_BYTES   = 64 * 1024;
+constexpr uint32_t DOA_POLL_MS      = 200;
+constexpr uint16_t UDP_DISCOVERY_PORT = 5001;
+constexpr const char* PROJECT_TAG     = "RESPEAKER_FLEX";
+constexpr const char* DISCOVER_MAGIC  = "RESPEAKER_DISCOVER|RESPEAKER_FLEX";
+constexpr const char* DISCOVER_PREFIX = "RESPEAKER_SERVER:";
 
 struct __attribute__((packed)) PacketHeader {
   uint8_t magic0;
@@ -38,6 +44,7 @@ struct __attribute__((packed)) DoaPayload {
 };
 
 WiFiMulti wifiMulti;
+WiFiUDP udp;
 i2s_chan_handle_t rx_chan = nullptr;
 StreamBufferHandle_t audioBuf = nullptr;
 volatile uint32_t droppedBytes = 0;
@@ -97,18 +104,93 @@ bool readDoaPacket(DoaPayload& p) {
   return true;
 }
 
-IPAddress resolveServerIP() {
-#ifdef PC_MDNS_HOST
-  IPAddress mdnsIp = MDNS.queryHost(PC_MDNS_HOST, 1000);
-  if (mdnsIp != IPAddress((uint32_t)0)) {
-    Serial.printf("mDNS resolved %s.local -> %s\n", PC_MDNS_HOST, mdnsIp.toString().c_str());
-    return mdnsIp;
+IPAddress getSubnetBroadcast() {
+  IPAddress ip = WiFi.localIP();
+  IPAddress mask = WiFi.subnetMask();
+  return IPAddress(
+    static_cast<uint8_t>(ip[0] | ~mask[0]),
+    static_cast<uint8_t>(ip[1] | ~mask[1]),
+    static_cast<uint8_t>(ip[2] | ~mask[2]),
+    static_cast<uint8_t>(ip[3] | ~mask[3])
+  );
+}
+
+void sendDiscoverTo(const IPAddress& dest) {
+  udp.beginPacket(dest, UDP_DISCOVERY_PORT);
+  udp.write(reinterpret_cast<const uint8_t*>(DISCOVER_MAGIC), strlen(DISCOVER_MAGIC));
+  udp.endPacket();
+}
+
+bool discoverServerUDP(IPAddress& outIp, uint16_t& outPort, uint32_t timeoutMs = 500) {
+  // Drain stale UDP packets
+  while (udp.parsePacket() > 0) {
+    uint8_t junk[64];
+    while (udp.available()) udp.read(junk, sizeof(junk));
   }
-  Serial.printf("mDNS failed for %s.local, falling back to %s\n", PC_MDNS_HOST, PC_IP);
+
+  // Send to both limited broadcast and subnet broadcast (works on iPhone /28 & Android /24)
+  sendDiscoverTo(IPAddress(255, 255, 255, 255));
+  IPAddress subnetBcast = getSubnetBroadcast();
+  if (subnetBcast != IPAddress(255, 255, 255, 255)) {
+    sendDiscoverTo(subnetBcast);
+  }
+
+  uint32_t start = millis();
+  const size_t prefixLen = strlen(DISCOVER_PREFIX);
+  while (millis() - start < timeoutMs) {
+    int pktSize = udp.parsePacket();
+    if (pktSize > 0) {
+      char buf[96] = {0};
+      int len = udp.read(buf, sizeof(buf) - 1);
+      if (len >= (int)prefixLen && strncmp(buf, DISCOVER_PREFIX, prefixLen) == 0) {
+        char* portStr = buf + prefixLen;
+        int parsedPort = atoi(portStr);
+        const char* serverName = "unknown";
+
+        char* sep1 = strchr(portStr, '|');
+        if (sep1 != nullptr) {
+          *sep1 = '\0';
+          char* tag = sep1 + 1;
+          char* sep2 = strchr(tag, '|');
+          if (sep2 != nullptr) {
+            *sep2 = '\0';
+            serverName = sep2 + 1;
+          }
+          if (strcmp(tag, PROJECT_TAG) != 0) {
+            continue;
+          }
+        }
+
+        outIp = udp.remoteIP();
+        outPort = (parsedPort > 0 && parsedPort <= 65535) ? (uint16_t)parsedPort : PC_PORT;
+        Serial.printf("UDP discovered server -> %s:%u (%s)\n",
+                      outIp.toString().c_str(), outPort, serverName);
+        return true;
+      }
+    }
+    delay(15);
+  }            
+  return false; 
+}
+
+bool resolveServer(IPAddress& outIp, uint16_t& outPort) {
+  // 1) UDP discovery (best for phone hotspots & changing laptop IPs)
+  if (discoverServerUDP(outIp, outPort)) return true;
+
+  // 2) mDNS fallback
+#ifdef PC_MDNS_HOST
+  IPAddress mdnsIp = MDNS.queryHost(PC_MDNS_HOST, 800);
+  if (mdnsIp != IPAddress((uint32_t)0)) {
+    outIp = mdnsIp;
+    outPort = PC_PORT;
+    Serial.printf("mDNS resolved %s.local -> %s:%u\n", PC_MDNS_HOST, outIp.toString().c_str(), outPort);
+    return true;
+  }
 #endif
-  IPAddress fallback;
-  fallback.fromString(PC_IP);
-  return fallback;
+
+  // 3) Hardcoded PC_IP fallback
+  outPort = PC_PORT;
+  return outIp.fromString(PC_IP);
 }
 
 bool writeAll(WiFiClient& client, const uint8_t* data, size_t len) {
@@ -129,8 +211,8 @@ bool sendPacket(WiFiClient& client, uint8_t type, const uint8_t* payload, uint32
 }
 
 void i2sTask(void* arg) {
-  static int32_t rawBuf[512]; // 256 stereo frames (~16 ms @ 16 kHz)
-  static int16_t pcmBuf[512]; // mono uses 256 entries (512 B), stereo uses 512 (1024 B)
+  static int32_t rawBuf[512];
+  static int16_t pcmBuf[512];
 
   // Drop startup spike (~128 ms)
   for (int i = 0; i < 8; i++) {
@@ -147,10 +229,10 @@ void i2sTask(void* arg) {
     size_t outSamples = 0;
     for (size_t i = 0; i + 1 < samples; i += 2) {
       if (SEND_MONO_R) {
-        pcmBuf[outSamples++] = (int16_t)(rawBuf[i + 1] >> 16); // Channel R only
+        pcmBuf[outSamples++] = (int16_t)(rawBuf[i + 1] >> 16);
       } else {
-        pcmBuf[outSamples++] = (int16_t)(rawBuf[i] >> 16);     // Channel L
-        pcmBuf[outSamples++] = (int16_t)(rawBuf[i + 1] >> 16); // Channel R
+        pcmBuf[outSamples++] = (int16_t)(rawBuf[i] >> 16);
+        pcmBuf[outSamples++] = (int16_t)(rawBuf[i + 1] >> 16);
       }
     }
 
@@ -164,21 +246,33 @@ void txTask(void* arg) {
   static uint8_t txBuf[2048];
   WiFiClient client;
   uint32_t lastRetry = 0, lastDoa = 0, lastLog = 0;
+  bool wasConnected = true;
   const uint8_t audioPktType = SEND_MONO_R ? PKT_AUDIO_MONO : PKT_AUDIO;
 
   while (true) {
     if (WiFi.status() != WL_CONNECTED) {
+      wasConnected = false;
       wifiMulti.run();
-    } else if (!client.connected() && millis() - lastRetry > 2000) {
-      lastRetry = millis();
-      IPAddress targetIp = resolveServerIP();
-      if (client.connect(targetIp, PC_PORT)) {
-        client.setNoDelay(true);
-        Serial.printf("TCP connected to %s:%u (%s)!\n",
-                      targetIp.toString().c_str(), PC_PORT,
-                      SEND_MONO_R ? "MONO-R" : "STEREO");
-      } else {
-        Serial.println("TCP connect failed, retrying...");
+    } else {
+      if (!wasConnected) {
+        wasConnected = true;
+        udp.stop();
+        udp.begin(UDP_DISCOVERY_PORT);
+        Serial.printf("Wi-Fi reconnected: %s | IP: %s\n",
+                      WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+      }
+      if (!client.connected() && millis() - lastRetry > 2000) {
+        lastRetry = millis();
+        IPAddress targetIp;
+        uint16_t targetPort = PC_PORT;
+        if (resolveServer(targetIp, targetPort) && client.connect(targetIp, targetPort)) {
+          client.setNoDelay(true);
+          Serial.printf("TCP connected to %s:%u (%s)!\n",
+                        targetIp.toString().c_str(), targetPort,
+                        SEND_MONO_R ? "MONO-R" : "STEREO");
+        } else {
+          Serial.println("TCP connect failed, retrying...");
+        }
       }
     }
 
@@ -219,6 +313,7 @@ void setup() {
   Wire.setTimeOut(20);
 
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
   wifiMulti.addAP(WIFI_SSID, WIFI_PASS);
 #ifdef WIFI_SSID_2
   wifiMulti.addAP(WIFI_SSID_2, WIFI_PASS_2);
@@ -235,6 +330,7 @@ void setup() {
   Serial.printf("\nConnected to %s! IP: %s | RSSI: %d dBm\n",
                 WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
 
+  udp.begin(UDP_DISCOVERY_PORT);
   if (MDNS.begin("respeaker-flex")) {
     Serial.println("mDNS started: respeaker-flex.local");
   }
