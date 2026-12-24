@@ -1,0 +1,39 @@
+what?
+embedded system
+PDM MEM microphone
+i2s
+i2c
+firmware
+dfu firmware switching to plug and play usb audio (uac 2.0)
+beamforming
+der-reverberation
+xmos chip
+esp32s3
+onboard DAC
+AUX
+
+how?
+AGC(automatic gain control)
+noise suppression
+
+
+360deg 4-mic array (5m pickup),
+i2s firmware pre-installed. esp32s3 read clean 16khz audio from XVF3800 over i2s and queries metadata over 12c. 
+
+stream audio over wifi to a lightweight relay.
+multimodal realtime api or fast stt +llm+tts pipeline
+
+etc
+bottom-firing mic orientation -> build elevated open stand 
+speaker direction tracking
+split output mode(full text, summarized audio)
+
+
+------------------------------------------------------------------
+1. Capacitor마다 다른 Atom을 쓰나?더 정확히는 atom 하나가 다르다기보다, 두 metal plates를 갈라놓는 insulating material(dielectric)과 metal이 달라요. Material마다 charge를 얼마나 많이 담는지(capacitance), 얼마나 빠르게 respond하는지(ESR / speed), size와 cost가 다 달라서 board에 섞어 써요.Aluminum Electrolytic (bottom-right의 큰 silver-red cylinders): Aluminum oxide와 liquid/gel electrolyte를 써요. Capacitance가 엄청 커서(100 uF) 큰 energy를 싸게 담지만, response가 느리고 polarity(+/-)가 있어요.Tantalum (center-left의 노란 rectangular blocks): Tantalum metal과 아주 얇은 tantalum oxide를 써요. 작은 size에 capacitance가 크고 오래 써도 stable하지만, overvoltage에 약하고 polarity가 있어요.Ceramic / MLCC (board 여기저기의 아주 작은 brown rectangles): Barium titanate 같은 ceramic을 여러 layers로 겹쳐 만들어요. 담는 capacitance는 작지만(0.1 uF 등) polarity가 없고 response가 nanosecond scale로 엄청 빨라요.2. Curved Gain인가, Charging / Discharging인가?Second guess인 charging / discharging이 딱 맞아요.Curved / Square-Root Gain은 아니에요. Square-root나 curved gain은 MOSFET이나 diode 같은 nonlinear semiconductor의 I–V curve($I_D \propto (V_{GS}-V_{th})^2$)나, RC circuit에서 capacitor가 차오를 때 나오는 exponential curve($1 - e^{-t/RC}$)랑 헷갈리신 것 같아요.Capacitor는 tiny, ultra-fast rechargeable battery처럼 잠깐 current를 먹었다가(charging) 뱉어내는(discharging) part예요.$I = C \frac{dV}{dt}$를 보면 바로 와닿아요. Voltage가 갑자기 바뀌려고 할 때 capacitor가 current를 밀어 넣거나 빨아들여서 voltage change를 버텨줘요. 여기서 가장 중요한 rule이 나와요: DC (steady voltage)는 막고, AC (fast-changing signal / noise)는 그대로 흘려보내요.3. Coupling vs. Decoupling둘 다 똑같은 "DC는 막고 AC는 흘려보낸다"는 property를 쓰는데, circuit에 꽂는 position만 달라요.Coupling Capacitor (series로 signal path에 꽂음): Chip A와 Chip B를 이어주는 AC-only bridge예요. Audio 같은 AC signal만 next stage로 넘겨주고, 두 chips의 서로 다른 DC bias voltage는 막아서 부딪히지 않게 해줘요.Decoupling / Bypass Capacitor (parallel로 power rail과 GND를 이어서 꽂음): Chip의 power pin 바로 next에 붙여요.Steady DC는 못 지나가니까 normal 3.3 V power는 chip으로 그대로 들어가고,Power line에 섞인 빠른 AC noise는 capacitor를 타고 GND로 쑥 빠져버려요(bypass).Chip이 갑자기 current를 확 당겨 쓸 때는 바로 discharge해서 voltage drop을 메워줘요. 이렇게 이 chip이 만든 power noise가 다른 chips로 퍼지지 않게 떼어놓는다(decouple)고 해서 decoupling capacitor라고 불러요.4. Board에 왜 여러 Capacitors가 잔뜩 있나?Water supply hierarchy로 떠올리면 단번에 그려져요. PCB의 가는 copper traces에는 작은 inductance가 있어서, 멀리 있는 큰 capacitor에서는 current가 instant하게 못 달려와요. 그래서 speed와 size에 따라 team을 나눠서 깔아둬요.Big Electrolytic (100 uF — Main Water Tank): Speaker amplifier가 큰 sound를 낼 때처럼 크고 느린 current burst를 버텨줘요. Capacitance는 크지만 너무 느려서 MHz급 digital spike는 못 잡아요.Medium Tantalum (10~47 uF — Local Buffer Tank): ESP32-S3가 Wi-Fi packet을 쏠 때처럼 medium speed로 current가 출렁일 때 power rail을 탄탄하게 잡아줘요.Tiny MLCCs (0.1 uF — Pocket Water Bottle): XMOS나 ESP32-S3의 pin에서 겨우 몇 mm 떨어져 붙어 있어요. Chip inside의 transistors가 hundreds of MHz로 깜빡일 때마다 nanosecond 만에 current를 바로 대주고, high-frequency noise를 그 spot에서 바로 GND로 빼줘요.Eyes로 직접 익히는 Practical TipsFalstad Circuit Simulator (Free Browser Tool)로 2 minutes만 돌려보기: DC + AC voltage source에 series capacitor(coupling)와 parallel capacitor to GND(decoupling)를 직접 그려서 돌려보세요. 노란 current dots가 charging / discharging하면서 AC만 넘기거나 noise를 깎는 motion이 움직여서, equation만 볼 때보다 훨씬 오래 남아요.School Lab Oscilloscope의 AC Coupling Mode 써보기: School lab에 갈 chance가 있으면 reSpeaker의 3.3 V power rail을 oscilloscope로 찍고 AC coupling mode를 켜보세요. Scope inside의 coupling capacitor가 3.3 V DC를 잘라내고 mV급 ripple noise만 크게 키워서 보여주는데, decoupling capacitors가 actually 뭘 막고 있는지 eyes로 바로 보게 돼요.
+--------------------------------------------------------------------------------
+
+phase1 question
+XVF3800 and codec addr, 이건 보드만 아는건가? 그럼 보드만든사람이 이 칩 저 칩 넣으면서 addr도 config 해둔건가? .xdc 이런거에?
+그러면서 i2c를 깐거지?
+

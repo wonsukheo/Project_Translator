@@ -1,0 +1,45 @@
+# Local credentials & Phase 2 API keys
+**/credentials.h
+**/secrets.h
+.env
+.env.*
+
+# PlatformIO & VS Code local files
+.pio/
+.vscode/
+*.code-workspace
+
+# Firmware binaries & local flashing tools (e.g., XMOS .bin, dfu-util)
+*.bin
+*.elf
+*.hex
+*.exe
+*.dll
+
+# Python environments & cache
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Recorded audio streams, DoA logs & scratch captures
+*.wav
+*.pcm
+*.raw
+*.csv
+*.log
+
+# 3D printing slicer outputs (keep CAD / .stl / .step tracked)
+*.gcode
+*.bgcode
+
+# Windows / macOS clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Downloaded flashing utilities
+tools/dfu-util-*/
+*.la
+*.tar.xz
+*.zip

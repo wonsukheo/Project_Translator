@@ -1,0 +1,25 @@
+.ini(Initialization file)는 program이나 tool이 쓸 config를 적어 두는 아주 simple한 plain text file format이에요. 방금 보신 platformio.ini가 PlatformIO에서 쓰는 딱 그 example이에요.
+
+platformio.ini의 Syntax 읽기
+[section] (Group): square brackets inside에 block name을 적어요. [env:seeed_xiao_esp32s3]는 seeed_xiao_esp32s3라는 environment config를 하나 만든다는 meaning이에요.
+
+key = value (Option): left에 option name, right에 value를 적고 =로 이어요.
+
+platform = espressif32 — ESP32용 compiler와 SDK pack을 골라요.
+
+board = seeed_xiao_esp32s3 — XIAO ESP32-S3의 pin map, memory, chip specs를 맞춰요.
+
+framework = arduino — Arduino API (setup(), loop(), Wire)로 code를 짜게 해 줘요.
+
+monitor_speed = 115200 — Serial Monitor의 baud rate를 115200으로 맞춰요.
+
+; comment (Note): line front에 ;를 붙이면 note로 남아서 build할 때 건너뛰어요.
+
+Arduino IDE와 뭐가 달라요?
+Arduino IDE에서는 Tools menu를 click해서 Board, Upload Speed, Serial option을 every time 직접 골랐잖아요. PlatformIO에서는 그 choices를 platformio.ini file 하나에 text로 적어 두면, VS Code가 build할 때마다 그대로 읽어서 써요.
+
+JSON이나 YAML보다 nesting이 없어서 eye로 훨씬 빨리 읽혀요.
+
+Git에 같이 commit해 두면 다른 PC에서 열어도 똑같은 build environment가 그대로 살아나요.
+
+Windows의 옛 desktop.ini부터 Python tools, embedded builds까지 오래 널리 쓰인 format이에요.
